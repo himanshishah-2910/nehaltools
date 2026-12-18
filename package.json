@@ -1,0 +1,27 @@
+{
+  "name": "nehal-tools-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "exceljs": "^4.4.0",
+    "imapflow": "^1.0.170",
+    "jose": "^5.9.6",
+    "jsbarcode": "^3.11.6",
+    "jszip": "^3.10.1",
+    "mailparser": "^3.7.2",
+    "next": "15.5.31",
+    "nodemailer": "^6.9.16",
+    "postgres": "^3.4.5",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "recharts": "^2.15.0",
+    "unpdf": "^0.12.1",
+    "xlsx": "0.18.5"
+  }
+}
