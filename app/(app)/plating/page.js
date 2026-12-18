@@ -225,6 +225,7 @@ function Labels() {
   const { company } = useMe();
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
+  useEffect(() => { rec.list('label_sets', {}, 'desc').then((l) => l[0]?.rows && setRows((x) => (x.length ? x : l[0].rows))).catch(() => {}); }, []);
   const fromPdf = async ([f]) => {
     if (!f) return;
     setBusy(true);
