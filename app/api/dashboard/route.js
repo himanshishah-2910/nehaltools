@@ -52,7 +52,7 @@ export const GET = handler(async () => {
     const emps = (await listRecords('employees')).filter((e) => e.active !== false);
     const att = await listRecords('attendance', { date: today });
     const last = att.length ? att : await (async () => {
-      const all = await listRecords('attendance', { date__gte: addDays(today, -10) });
+      const all = await listRecords('attendance', { date__gte: addDays(today, -62) });
       const lastDate = all.map((a) => a.date).sort().pop();
       return all.filter((a) => a.date === lastDate);
     })();

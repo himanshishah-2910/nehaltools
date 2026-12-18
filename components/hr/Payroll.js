@@ -84,7 +84,7 @@ export default function Payroll({ hr, reload }) {
             <thead><tr>
               <th><input type="checkbox" checked={sel.size === rows.length && rows.length > 0} onChange={(e) => setSel(e.target.checked ? new Set(rows.map((r) => r.empId)) : new Set())} /></th>
               <th>ID</th><th>Employee</th><th className="num">Salary</th><th className="num">Full day</th><th className="num">Half day</th><th className="num">Off</th><th className="num">Paid leave</th><th className="num">Paid days</th><th className="num">Unpaid</th>
-              <th className="num">Daily wage</th><th className="num">Gross wages</th><th className="num">OT ₹</th><th className="num hl">Penalties ₹</th><th className="num">Reward</th><th className="num">Gross earn.</th><th className="num">Loan cut</th><th className="num">Advance</th><th className="num">Secure fund</th><th className="num">To pay</th><th />
+              <th className="num">Daily wage</th><th className="num">Gross wages</th><th className="num">OT ₹</th><th className="num" style={{ background: "var(--amber-soft)" }}>Penalties ₹ ⚠</th><th className="num">Reward</th><th className="num">Gross earn.</th><th className="num">Loan cut</th><th className="num">Advance</th><th className="num">Secure fund</th><th className="num">To pay</th><th />
             </tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.empId} className={r.MP ? 'row-red' : ''}>
