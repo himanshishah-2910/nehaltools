@@ -10,8 +10,11 @@ Rules:
 - One PDF/text can contain several orders. Return each order separately. Pages that continue an order (B/F, same order number) belong to the same order.
 - Keep the customer's own description and part codes in "description".
 - If a value is not present, use null. Never invent rates or quantities.
-- If a product exactly matches a name in the PRODUCT MASTER list, use that name as "item".
-Return JSON: {"orders":[{"orderNo":"","date":"dd/mm/yyyy","party":"","poNo":"","status":"","items":[{"sr":1,"item":"","description":"","uom":"Nos.","qty":0,"rate":null,"discount":null,"gst":null}]}]}`;
+- "item" = the Miracle item code (from the PRODUCT MASTER when it matches, otherwise build it in the style above, e.g. "Hex Bolt M6 x 75 mm Long" + "10.9 HEX BOLT WITH 1 NUT- M6X75" -> "UHEX-6X75").
+- "description" = the customer's own description / specification line and part code (e.g. "10.9 HEX BOLT WITH 1 NUT- M6X75" or "(TBFST0000009)"). Leave out HS CODE lines.
+- "mrp" = the rate per unit written in the document (or null), "discount" = discount % in the document (or null), "gst" = GST % (or null).
+- "uom" in Miracle style: "Nos.", "Set.", "Kgs.", "Mtr.".
+Return JSON: {"orders":[{"orderNo":"","date":"dd/mm/yyyy","party":"","poNo":"","status":"","items":[{"sr":1,"item":"","description":"","uom":"Nos.","qty":0,"mrp":null,"discount":null,"gst":null}]}]}`;
 
 export const POST = handler(async (req) => {
   await requireUser('so');

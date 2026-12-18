@@ -1,24 +1,24 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { Guard } from '@/components/Shell';
+import { Guard, useMe } from '@/components/Shell';
 import { api, rec, getSettings, saveSetting } from '@/lib/client/api';
 import { sheetText, downloadMiracle, downloadMiracleZip } from '@/lib/client/excel';
-import { Btn, Card, Check, DataTable, FileDrop, Num, Tabs, Badge, useLoad, useToast, SearchBox, Field } from '@/components/ui';
+import { Btn, Card, Check, FileDrop, Num, Badge, useToast, SearchBox, Field, Spinner } from '@/components/ui';
 import Icon from '@/components/Icon';
 import { norm, toISO, dmy, inr, todayISO } from '@/lib/shared/format';
 
 const UOM = { NOS: 'Nos.', NO: 'Nos.', 'NOS.': 'Nos.', PCS: 'Nos.', KGS: 'Kgs.', KG: 'Kgs.', SET: 'Set.', SETS: 'Set.', MTR: 'Mtr.' };
+const num = (v) => (v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
 
+// Value = Qty x (RATE if typed, else MRP less discount) — same as the Miracle sheet
 function calc(it) {
-  const qty = Number(it.qty) || 0;
-  const mrp = it.mrp === '' || it.mrp === null || it.mrp === undefined ? null : Number(it.mrp);
-  const disc = it.discount === '' || it.discount === null || it.discount === undefined ? null : Number(it.discount);
-  let rate = it.rate === '' || it.rate === null || it.rate === undefined ? null : Number(it.rate);
-  if (rate === null && mrp !== null) rate = +(mrp * (1 - (disc || 0) / 100)).toFixed(4);
-  const value = rate !== null && qty ? +(qty * rate).toFixed(2) : null;
-  const gst = it.gst === '' || it.gst === null || it.gst === undefined ? null : Number(it.gst);
+  const qty = num(it.qty) || 0;
+  const mrp = num(it.mrp), disc = num(it.discount), rate = num(it.rate);
+  const eff = rate !== null ? rate : mrp !== null ? mrp * (1 - (disc || 0) / 100) : null;
+  const value = eff !== null && qty ? +(qty * eff).toFixed(2) : null;
+  const gst = num(it.gst);
   const gstAmount = value !== null && gst !== null ? +((value * gst) / 100).toFixed(2) : null;
-  return { ...it, calcRate: rate, value, gstAmount };
+  return { ...it, value, gstAmount };
 }
 
 function normalize(order, products, opts, sourceFile, source) {
@@ -27,81 +27,120 @@ function normalize(order, products, opts, sourceFile, source) {
     const code = String(it.item || '').trim().replace(/\.$/, '');
     const p = pmap.get(norm(code));
     const uom = UOM[String(it.unit || it.uom || 'NOS').toUpperCase().replace(/\s/g, '')] || it.uom || it.unit || 'Nos.';
+    const mrp = it.mrp ?? it.rate ?? (opts.fillMrp && p?.salesRate ? p.salesRate : null);
     return {
       sr: i + 1, item: code, description: it.description || '', uom, qty: it.qty ?? null,
-      mrp: it.mrp ?? it.rate ?? (opts.fillMrp && p?.salesRate ? p.salesRate : null),
-      discount: it.discount ?? null, rate: null,
-      gst: it.gst ?? (opts.gst === '' ? null : opts.gst),
-      inMaster: !!p,
+      mrp, discount: it.discount ?? (mrp !== null ? 0 : null), rate: null,
+      gst: it.gst ?? (opts.gst === '' ? null : opts.gst), inMaster: !!p,
     };
   });
-  return { ...order, items, sourceFile, source, date: toISO(order.date) || todayISO() };
+  return { ...order, items, sourceFile, source, date: toISO(order.date) || todayISO(), convertedAt: new Date().toISOString() };
 }
 
-function OrderCard({ o, onChange, discounts }) {
+const COLS = [
+  ['A', 'Sr.'], ['B', 'MIRACLE ITEM'], ['C', 'Product Description'], ['D', 'UOM'], ['F', 'Qty.'], ['G', 'MRP'],
+  ['H', 'Discount'], ['J', 'RATE'], ['K', 'Value (₹)'], ['L', 'GST'], ['N', 'MRP'],
+];
+
+function ExcelPreview({ o, onChange, discounts }) {
   const items = o.items.map(calc);
-  const total = items.reduce((a, i) => a + (i.value || 0), 0);
-  const notInMaster = items.filter((i) => !i.inMaster).length;
-  const disc = discounts.find((d) => norm(d.party).slice(0, 8) && norm(o.party).startsWith(norm(d.party).slice(0, 8)));
-  const set = (idx, k, v) => onChange({ ...o, items: o.items.map((it, i) => (i === idx ? { ...it, [k]: v, ...(k === 'mrp' || k === 'discount' ? { rate: null } : {}) } : it)) });
-  const status = /OK/i.test(o.status) ? 'green' : /PENDING/i.test(o.status) ? 'amber' : 'blue';
+  const set = (idx, k, v) => onChange({ ...o, items: o.items.map((it, i) => (i === idx ? { ...it, [k]: v } : it)) });
+  const del = (idx) => onChange({ ...o, items: o.items.filter((_, i) => i !== idx) });
+  const add = () => onChange({ ...o, items: [...o.items, { item: '', description: '', uom: 'Nos.', qty: null, mrp: null, discount: null, rate: null, gst: 18 }] });
+  const notInMaster = items.filter((i) => i.inMaster === false).length;
+  const disc = discounts.find((d) => norm(o.party).length > 5 && norm(o.party).startsWith(norm(d.party).slice(0, 8)));
+  const tot = items.reduce((a, i) => ({ qty: a.qty + (num(i.qty) || 0), value: a.value + (i.value || 0), gst: a.gst + (i.gstAmount || 0) }), { qty: 0, value: 0, gst: 0 });
+  const cell = (i, k, cls = '') => <input className={'xl-in ' + cls} value={items[i][k] ?? ''} onChange={(e) => set(i, k, e.target.value)} />;
   return (
-    <Card title={
-      <div className="row wrap" style={{ gap: 8 }}>
-        <h3 className="mono" style={{ fontSize: 14 }}>{o.orderNo || 'Order'}</h3>
-        <b>{o.party}</b>
-        {o.status && <Badge tone={status}>{o.status}</Badge>}
-        <span className="muted small">{dmy(o.date)} · PO {o.poNo || '—'} · {items.length} items{o.source === 'ai' ? ' · read by AI' : ''}</span>
-      </div>}
-      actions={<Btn icon="download" kind="amber" size="sm" onClick={() => downloadMiracle({ ...o, items })}>Download Excel</Btn>} flush>
+    <div className="col">
+      <div className="xl-info">
+        <div><span>Order No</span><b className="mono">{o.orderNo || '—'}</b></div>
+        <div><span>Date</span><b>{dmy(o.date)}</b></div>
+        <div className="wide"><span>Party</span><b>{o.party || '—'}</b></div>
+        <div><span>P.O. No</span><b>{o.poNo || '—'}</b></div>
+        <div><span>Status</span>{o.status ? <Badge tone={/OK/i.test(o.status) ? 'green' : 'amber'}>{o.status}</Badge> : <b>—</b>}</div>
+      </div>
       {(notInMaster > 0 || disc) && (
-        <div className="row wrap" style={{ padding: '8px 16px', gap: 8, borderBottom: '1px solid var(--line-2)' }}>
-          {notInMaster > 0 && <Badge tone="orange">{notInMaster} item(s) not in Product Master — check code</Badge>}
+        <div className="row wrap" style={{ gap: 8 }}>
+          {notInMaster > 0 && <Badge tone="orange"><Icon name="warn" size={12} /> {notInMaster} item code(s) not in Product Master — check MIRACLE ITEM</Badge>}
           {disc && <Badge tone="violet">Discount master: {(disc.rules || []).map((r) => `${r.brand} ${r.pct ?? ''}% ${r.mode || ''}`).join(' · ')}</Badge>}
         </div>
       )}
-      <div className="tbl-wrap">
-        <table className="tbl">
-          <thead><tr><th>Sr.</th><th>Miracle item</th><th>Product description</th><th>UOM</th><th className="num">Qty.</th><th className="num">MRP</th><th className="num">Disc %</th><th className="num">Rate</th><th className="num">Value ₹</th><th className="num">GST %</th><th className="num">GST amt</th></tr></thead>
-          <tbody>
-            {items.map((it, i) => (
-              <tr key={i}>
-                <td>{i + 1}</td>
-                <td style={{ minWidth: 170 }}><div className="row gap-s">{it.inMaster ? <Icon name="check" size={14} style={{ color: 'var(--green)' }} /> : <Icon name="warn" size={14} style={{ color: 'var(--orange)' }} />}<input className="cell mono" value={it.item} onChange={(e) => set(i, 'item', e.target.value)} /></div></td>
-                <td style={{ minWidth: 220 }}><input className="cell" value={it.description} onChange={(e) => set(i, 'description', e.target.value)} /></td>
-                <td style={{ width: 70 }}><input className="cell" value={it.uom} onChange={(e) => set(i, 'uom', e.target.value)} /></td>
-                <td className="num" style={{ width: 80 }}><input className="cell num" value={it.qty ?? ''} onChange={(e) => set(i, 'qty', e.target.value)} /></td>
-                <td className="num" style={{ width: 90 }}><input className="cell num" value={it.mrp ?? ''} placeholder="—" onChange={(e) => set(i, 'mrp', e.target.value)} /></td>
-                <td className="num" style={{ width: 70 }}><input className="cell num" value={it.discount ?? ''} placeholder="—" onChange={(e) => set(i, 'discount', e.target.value)} /></td>
-                <td className="num" style={{ width: 90 }}><input className="cell num" value={it.rate ?? (it.calcRate ?? '')} placeholder="—" onChange={(e) => set(i, 'rate', e.target.value)} /></td>
-                <td className="num">{it.value !== null ? inr(it.value) : <span className="muted">—</span>}</td>
-                <td className="num" style={{ width: 60 }}><input className="cell num" value={it.gst ?? ''} onChange={(e) => set(i, 'gst', e.target.value)} /></td>
-                <td className="num">{it.gstAmount !== null ? inr(it.gstAmount) : <span className="muted">—</span>}</td>
+      <div className="xl-sheet">
+        <div className="xl-tab">WORK</div><span className="small muted" style={{ marginLeft: 10 }}>Download has the same 2 sheets as your file: “MAIN ” (order as received) and “WORK” (Miracle import).</span>
+        <div className="tbl-wrap">
+          <table className="xl">
+            <thead>
+              <tr className="xl-letters"><th />{COLS.map(([l]) => <th key={l}>{l === 'D' ? 'D–E' : l === 'H' ? 'H–I' : l === 'L' ? 'L–M' : l}</th>)}<th /></tr>
+              <tr>
+                <th className="xl-rn">1</th>
+                {COLS.map(([l, t]) => (l === 'L' ? <th key={l} colSpan={2}>GST</th> : <th key={l} rowSpan={2}>{t}</th>))}
+                <th rowSpan={2} className="xl-x" />
               </tr>
-            ))}
-          </tbody>
-          <tfoot><tr><td colSpan={4}>Total</td><td className="num">{items.reduce((a, i) => a + (Number(i.qty) || 0), 0)}</td><td colSpan={3} /><td className="num">{total ? inr(total) : '—'}</td><td /><td className="num">{total ? inr(items.reduce((a, i) => a + (i.gstAmount || 0), 0)) : '—'}</td></tr></tfoot>
-        </table>
+              <tr><th className="xl-rn">2</th><th>%</th><th>Amount</th></tr>
+            </thead>
+            <tbody>
+              {items.map((it, i) => (
+                <tr key={i}>
+                  <td className="xl-rn">{i + 3}</td>
+                  <td className="c">{i + 1}</td>
+                  <td style={{ minWidth: 150 }}>{cell(i, 'item', 'mono' + (it.inMaster === false ? ' warn' : ''))}</td>
+                  <td style={{ minWidth: 230 }}>{cell(i, 'description')}</td>
+                  <td style={{ width: 64 }}>{cell(i, 'uom')}</td>
+                  <td style={{ width: 80 }}>{cell(i, 'qty', 'r')}</td>
+                  <td style={{ width: 86 }}>{cell(i, 'mrp', 'r')}</td>
+                  <td style={{ width: 70 }}>{cell(i, 'discount', 'r')}</td>
+                  <td style={{ width: 80 }}>{cell(i, 'rate', 'r')}</td>
+                  <td className="r">{it.value !== null ? inr(it.value) : ''}</td>
+                  <td style={{ width: 54 }}>{cell(i, 'gst', 'r')}</td>
+                  <td className="r">{it.gstAmount !== null ? inr(it.gstAmount) : ''}</td>
+                  <td className="r muted">{it.mrp ?? ''}</td>
+                  <td className="xl-x"><button title="Remove row" onClick={() => del(i)}>×</button></td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr><td className="xl-rn" /><td colSpan={4} className="r">Total</td><td className="r">{tot.qty}</td><td /><td /><td /><td className="r">{tot.value ? inr(tot.value) : ''}</td><td /><td className="r">{tot.gst ? inr(tot.gst) : ''}</td><td /><td /></tr>
+            </tfoot>
+          </table>
+        </div>
       </div>
-    </Card>
+      <div className="row"><Btn size="sm" icon="plus" onClick={add}>Add row</Btn><span className="small muted">Blank cells stay blank in the Excel. RATE is left empty unless you type it (Miracle uses MRP − Discount).</span></div>
+    </div>
   );
 }
 
-function Convert() {
+function SOInner() {
   const toast = useToast();
+  const { company } = useMe();
   const [opts, setOpts] = useState({ fillMrp: true, gst: 18 });
-  const [orders, setOrders] = useState([]);
+  const [orders, setOrders] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState([]);
   const [products, setProducts] = useState([]);
   const [discounts, setDiscounts] = useState([]);
+  const [q, setQ] = useState('');
+  const load = async (selectId) => {
+    const list = await rec.list('so_conversions', {}, 'desc');
+    setOrders(list);
+    const pick = list.find((x) => x.id === selectId) || list[0] || null;
+    setSel(pick?.id ?? null); setDraft(pick); setDirty(false);
+  };
   useEffect(() => {
+    load();
     rec.list('products').then(setProducts).catch(() => {});
     rec.list('discounts').then(setDiscounts).catch(() => {});
     getSettings().then((s) => s.so && setOpts((o) => ({ ...o, ...s.so })));
   }, []);
+  const choose = (o) => {
+    if (dirty && !confirm('You have unsaved changes in this order. Leave without saving?')) return;
+    setSel(o.id); setDraft(o); setDirty(false);
+  };
   const handle = async (files) => {
-    setBusy(true);
+    setBusy(true); setLog([]);
     const found = [];
     for (const f of files) {
       try {
@@ -111,81 +150,70 @@ function Convert() {
           const r = await api('/api/parse', { method: 'POST', form: fd });
           res = r.orders;
           if (!res.length) {
-            setLog((l) => [...l, `${f.name}: not the standard SO layout — reading with AI…`]);
+            setLog((l) => [...l, `${f.name}: not the standard Miracle layout — reading with AI…`]);
             res = (await api('/api/so/ai', { method: 'POST', body: { text: r.text } })).orders; source = 'ai';
           }
         } else {
-          const text = await sheetText(f);
           setLog((l) => [...l, `${f.name}: Excel file — reading with AI…`]);
-          res = (await api('/api/so/ai', { method: 'POST', body: { text } })).orders; source = 'ai';
+          res = (await api('/api/so/ai', { method: 'POST', body: { text: await sheetText(f) } })).orders; source = 'ai';
         }
-        const norm = res.map((o) => normalize(o, products, opts, f.name, source));
-        found.push(...norm);
-        setLog((l) => [...l, `${f.name}: ${norm.length} order(s), ${norm.reduce((a, o) => a + o.items.length, 0)} items`]);
+        const list = res.map((o) => normalize(o, products, opts, f.name, source));
+        found.push(...list);
+        setLog((l) => [...l, `${f.name}: ${list.length} order(s), ${list.reduce((a, o) => a + o.items.length, 0)} items`]);
       } catch (e) {
         toast(f.name + ': ' + e.message, 'err');
         setLog((l) => [...l, `${f.name}: ERROR ${e.message}`]);
       }
     }
     if (found.length) {
-      setOrders((o) => [...found, ...o]);
-      try { await rec.bulk('so_conversions', found.map((o) => ({ ...o, convertedAt: new Date().toISOString() }))); } catch {}
-      toast(`${found.length} order(s) converted`, 'ok');
+      const r = await rec.bulk('so_conversions', found);
+      toast(`${found.length} order(s) converted — check and download`, 'ok');
+      await load(r.items?.[r.items.length - 1]?.id);
     }
     setBusy(false);
   };
+  const save = async () => { await rec.update('so_conversions', draft.id, { items: draft.items.map(({ value, gstAmount, ...x }) => x) }); toast('Changes saved', 'ok'); setDirty(false); setOrders((l) => l.map((x) => (x.id === draft.id ? draft : x))); };
+  const remove = async () => { if (confirm('Delete this converted order?')) { await rec.remove('so_conversions', draft.id); load(); } };
   const saveOpts = (o) => { setOpts(o); saveSetting('so', o).catch(() => {}); };
+  const view = useMemo(() => (orders || []).filter((o) => !q || `${o.orderNo} ${o.party} ${o.poNo}`.toLowerCase().includes(q.toLowerCase())), [orders, q]);
+  if (!orders) return <Spinner />;
   return (
     <div className="col gap-l">
-      <div className="grid" style={{ gridTemplateColumns: '1fr 320px' }}>
-        <FileDrop accept=".pdf,.xls,.xlsx,.csv" multiple onFiles={handle} busy={busy} title="Drop Sales Order / Purchase Order PDF or Excel" sub="One PDF can have many orders — each order becomes its own Miracle Excel. Standard Miracle SO PDFs are read instantly; other formats are read by AI." />
-        <Card title="Conversion options">
+      <div className="grid" style={{ gridTemplateColumns: 'minmax(0,1fr) 300px' }}>
+        <FileDrop accept=".pdf,.xls,.xlsx,.csv" multiple onFiles={handle} busy={busy} title="Drop Sales Order / Quotation / Purchase Order PDF or Excel" sub="Every order in the file becomes its own Miracle import sheet, shown below with all details filled in." />
+        <Card title="Options">
           <div className="col">
-            <Check label="Fill MRP from Product Master (when rate not in order)" checked={opts.fillMrp} onChange={(v) => saveOpts({ ...opts, fillMrp: v })} />
+            <Check label="Fill MRP from Product Master when the order has no rate" checked={opts.fillMrp} onChange={(v) => saveOpts({ ...opts, fillMrp: v })} />
             <Field label="Default GST %" hint="(blank = leave empty)"><Num value={opts.gst} onChange={(v) => saveOpts({ ...opts, gst: v })} /></Field>
-            <div className="muted small">Empty values stay empty in the Excel. You can edit any cell below before downloading.</div>
           </div>
         </Card>
       </div>
-      {log.length > 0 && <div className="notice blue small">{log.slice(-6).map((l, i) => <div key={i}>{l}</div>)}</div>}
-      {orders.length > 0 && (
-        <div className="row between">
-          <h3 style={{ margin: 0 }}>Converted orders ({orders.length})</h3>
-          <div className="row"><Btn onClick={() => setOrders([])}>Clear</Btn><Btn icon="download" kind="primary" onClick={() => downloadMiracleZip(orders.map((o) => ({ ...o, items: o.items.map(calc) })))}>Download all (ZIP)</Btn></div>
-        </div>
-      )}
-      {orders.map((o, i) => <OrderCard key={i + (o.orderNo || '')} o={o} discounts={discounts} onChange={(n) => setOrders((all) => all.map((x, j) => (j === i ? n : x)))} />)}
+      {log.length > 0 && <div className="notice blue small">{log.map((l, i) => <div key={i}>{l}</div>)}</div>}
+      <div className="split" style={{ gridTemplateColumns: '290px minmax(0,1fr)' }}>
+        <Card title={`Converted orders (${orders.length})`} actions={orders.length > 1 && <Btn size="xs" icon="download" title="Download all as ZIP" onClick={() => downloadMiracleZip(view.map((o) => ({ ...o, items: o.items.map(calc) })), company)}>All</Btn>} flush>
+          <div style={{ padding: 8 }}><SearchBox value={q} onChange={setQ} placeholder="Order no, party…" /></div>
+          <div style={{ maxHeight: 560, overflowY: 'auto' }}>
+            {view.map((o) => (
+              <div key={o.id} className={'list-item' + (sel === o.id ? ' on' : '')} onClick={() => choose(o)}>
+                <div className="row"><b className="mono grow">{o.orderNo || 'Order'}</b><span className="small muted">{dmy(o.date)}</span></div>
+                <div className="small" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.party}</div>
+                <div className="small muted">{o.items?.length} items{o.status ? ' · ' + o.status : ''}{o.source === 'ai' ? ' · AI' : ''}</div>
+              </div>
+            ))}
+            {!view.length && <div className="empty">No orders yet — upload a PDF above.</div>}
+          </div>
+        </Card>
+        {draft ? (
+          <Card title={<div className="row"><Icon name="file" size={17} /><h3>Miracle import sheet — {draft.orderNo}</h3>{dirty && <Badge tone="amber">unsaved</Badge>}</div>}
+            actions={<div className="row"><Btn size="sm" kind="ghost danger" icon="trash" onClick={remove} />{dirty && <Btn size="sm" onClick={save}>Save changes</Btn>}<Btn size="sm" kind="amber" icon="download" onClick={() => downloadMiracle({ ...draft, items: draft.items.map(calc) }, company)}>Download Excel</Btn></div>}>
+            <ExcelPreview o={draft} discounts={discounts} onChange={(n) => { setDraft(n); setDirty(true); }} />
+          </Card>
+        ) : <Card><div className="empty">Upload a PDF to see the Miracle sheet here.</div></Card>}
+      </div>
     </div>
   );
 }
 
-function History() {
-  const { data, reload } = useLoad(() => rec.list('so_conversions', {}, 'desc'), []);
-  const [q, setQ] = useState('');
-  const rows = useMemo(() => (data || []).filter((r) => !q || `${r.orderNo} ${r.party} ${r.poNo}`.toLowerCase().includes(q.toLowerCase())), [data, q]);
-  return (
-    <Card title="Conversion history" actions={<SearchBox value={q} onChange={setQ} style={{ width: 260 }} />} flush>
-      <DataTable rows={rows} columns={[
-        { key: 'convertedAt', label: 'Converted', render: (r) => new Date(r.convertedAt || r._created).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) },
-        { key: 'orderNo', label: 'Order No', render: (r) => <span className="mono">{r.orderNo}</span> },
-        { key: 'date', label: 'Date', render: (r) => dmy(r.date) },
-        { key: 'party', label: 'Party' },
-        { key: 'poNo', label: 'P.O. No' },
-        { key: 'status', label: 'Status', render: (r) => r.status && <Badge tone={/OK/i.test(r.status) ? 'green' : 'amber'}>{r.status}</Badge> },
-        { key: 'n', label: 'Items', num: true, render: (r) => r.items?.length },
-        { key: 'sourceFile', label: 'File', render: (r) => <span className="small muted">{r.sourceFile}</span> },
-        { key: 'x', label: '', sort: false, render: (r) => <div className="row gap-s"><Btn size="xs" icon="download" onClick={() => downloadMiracle({ ...r, items: r.items.map(calc) })}>Excel</Btn><Btn size="xs" kind="ghost danger" icon="trash" onClick={async () => { if (confirm('Remove from history?')) { await rec.remove('so_conversions', r.id); reload(); } }} /></div> },
-      ]} />
-    </Card>
-  );
-}
-
 export default function SOPage() {
-  const [tab, setTab] = useState('convert');
-  return (
-    <Guard module="so">
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'convert', label: 'Convert', icon: 'convert' }, { key: 'history', label: 'History', icon: 'clock' }]} />
-      {tab === 'convert' ? <Convert /> : <History />}
-    </Guard>
-  );
+  return <Guard module="so"><SOInner /></Guard>;
 }
