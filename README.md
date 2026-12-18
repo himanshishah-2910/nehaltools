@@ -24,6 +24,7 @@ One login, one dashboard, separate modules:
    - `ADMIN_USERNAME` – first admin login, e.g. `admin`
    - `ADMIN_PASSWORD` – first admin password (change it after first login)
    - `CRON_SECRET` – any random text (protects the daily reminder job)
+   - `DB_SCHEMA` – `nehaltools` (all tables are kept in this schema, so the database can be shared with another app)
 4. Deploy. Tables are created automatically on first open.
 5. **Sub-domain** – Vercel project → *Settings → Domains* → add e.g. `tools.yourdomain.in`, then add the CNAME record Vercel shows at your domain provider.
 

@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { db } from '@/lib/server/db';
+import { db, T } from '@/lib/server/db';
 import { signSession, COOKIE } from '@/lib/server/auth';
 
 export async function POST(req) {
   try {
     const { username, password } = await req.json();
     const s = await db();
-    const [u] = await s`select * from users where lower(username) = lower(${String(username || '').trim()})`;
+    const [u] = await s`select * from ${T(s, 'users')} where lower(username) = lower(${String(username || '').trim()})`;
     if (!u || !u.active || !bcrypt.compareSync(String(password || ''), u.password_hash)) {
       return NextResponse.json({ error: 'Wrong user ID or password' }, { status: 401 });
     }
